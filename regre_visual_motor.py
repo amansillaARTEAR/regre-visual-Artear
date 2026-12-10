@@ -161,6 +161,20 @@ JS_ELIMINAR_POPUPS = """
         }
     });
 
+    // Carteles flotantes que tapan la página (ej. «Iniciá sesión o
+    // registrate» en TN Juegos, v753): ventanas modales y elementos fijos
+    // por encima de todo, aunque su z-index venga de una clase y no del
+    // atributo style.
+    document.querySelectorAll('[role="dialog"], [aria-modal="true"]').forEach(function(el) {
+        el.style.display = 'none';
+    });
+    document.querySelectorAll('body *').forEach(function(el) {
+        var s = window.getComputedStyle(el);
+        if (s.position === 'fixed' && parseInt(s.zIndex) > 1000) {
+            el.style.display = 'none';
+        }
+    });
+
     document.body.style.overflowX = 'hidden';
     document.body.style.maxWidth = '100vw';
 """
@@ -394,22 +408,44 @@ var cs = document.querySelectorAll(arguments[0]);
 if (!cs.length) { return null; }
 var datos = performance.getEntriesByType('resource').some(function (r) {
     return r.name.indexOf('dollar-history-exchange') >= 0 && r.responseEnd > 0; });
-var pintados = 0;
+var pintados = 0, area = 0;
 for (var k = 0; k < cs.length; k++) {
     var c = cs[k];
     if (!c.width || !c.height) { continue; }
+    area += c.width * c.height;
     try {
         var d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
         for (var i = 3; i < d.length; i += 4) { if (d[i] > 0) { pintados++; } }
     } catch (e) { pintados = -1; }
 }
-return {datos: datos, pintados: pintados};
+return {datos: datos, pintados: pintados, area: area};
 """
 
 # Se completa en cada captura: True si el gráfico de cotizaciones estaba en la
 # página y no terminó de cargar. procesar_url lo usa para reintentar o marcar
 # la URL como "No se pudo validar".
 ULTIMA_CAPTURA_INCOMPLETA = {'valor': False}
+
+
+# Fracción mínima del canvas que tiene que estar dibujada para dar el gráfico
+# por cargado cuando no se ve el pedido a la API.
+FRACCION_MIN_GRAFICO_DIBUJADO = 0.10
+
+
+def _grafico_con_datos(estado):
+    """True si el gráfico tiene datos. Antes solo se aceptaba si se veía el
+    pedido a la API dollar-history-exchange, pero en la v753 ese pedido ya no
+    aparece (los datos llegan de otra forma) y la página quedaba como «No se
+    pudo validar» aunque el gráfico estaba bien dibujado. Ahora también vale
+    si una buena parte del canvas está dibujada (con la línea de cotización,
+    no solo los ejes)."""
+    pintados = estado.get('pintados', 0) or 0
+    if pintados <= 0:
+        return False
+    if estado.get('datos'):
+        return True
+    area = estado.get('area') or 0
+    return area > 0 and pintados / area >= FRACCION_MIN_GRAFICO_DIBUJADO
 
 
 def esperar_grafico_cotizaciones(driver, espera_max=ESPERA_MAX_GRAFICO):
@@ -425,18 +461,18 @@ def esperar_grafico_cotizaciones(driver, espera_max=ESPERA_MAX_GRAFICO):
     limite = time.time() + espera_max
     anterior = None
     while True:
-        if estado.get('datos') and estado.get('pintados', 0) > 0 and estado.get('pintados') == anterior:
+        if _grafico_con_datos(estado) and estado.get('pintados') == anterior:
             return True
         if time.time() >= limite:
             break
-        anterior = estado.get('pintados') if estado.get('datos') else None
+        anterior = estado.get('pintados') if _grafico_con_datos(estado) else None
         time.sleep(0.5)
         try:
             estado = driver.execute_script(JS_ESTADO_GRAFICO, SELECTOR_GRAFICO_COTIZACIONES) or {}
         except Exception:
             return True
     # Llegaron los datos pero seguía animando al cortar: se toma como listo.
-    if estado.get('datos') and estado.get('pintados', 0) > 0:
+    if _grafico_con_datos(estado):
         return True
     print("     ⚠️ El gráfico de cotizaciones no terminó de cargar (sin datos de la API).")
     return False
@@ -682,6 +718,7 @@ def procesar_url(url_description, base_url, version_number, modo, config,
             pass
 
     otras_fallas, cascadas, actualizaciones = core.detectar_actualizaciones_contenido(otras_fallas, cascadas)
+    otras_fallas = core.marcar_reubicados_mismo_texto(otras_fallas)
 
     consolidado = core.consolidar_fallas(otras_fallas)
 
