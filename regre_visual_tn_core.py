@@ -360,6 +360,36 @@ def emparejar_elementos(data_v1, data_v2):
         else:
             solo_v1.append(item1)
 
+    # Fallback por lugar: un elemento sin fingerprint (sin id, clase ni texto
+    # propio) cuyo selector cambió solo porque arriba en la página se agregó
+    # o sacó un contenedor (ej. div#fusion-app > div:nth-child(6) pasa a ser
+    # div:nth-child(7)). Si en V2 hay uno del mismo tag, exactamente en el
+    # mismo lugar, con el mismo tamaño y el mismo texto adentro, es el mismo
+    # elemento. Caso real (v753, TN Homepage mobile): el firmante «Eduardo
+    # Lazzari» (<h3> sin clase, con el nombre en un hijo) salía como «falta»
+    # y «aparece» a la vez, GRAVE, en el mismo lugar de la captura.
+    def _clave_lugar(it):
+        return (it.get('tag'), round(it.get('x', 0)), round(it.get('y', 0)),
+                round(it.get('width', 0)), round(it.get('height', 0)),
+                (it.get('texto_subtree') or '').strip())
+
+    por_lugar_v2 = defaultdict(list)
+    for item in resto_v2:
+        if id(item) not in usados_v2:
+            por_lugar_v2[_clave_lugar(item)].append(item)
+    sin_pareja_v1 = []
+    ids_solo_v1 = {id(it) for it in solo_v1}
+    for item1 in [it for it in resto_v1 if id(it) in ids_solo_v1]:
+        candidatos = por_lugar_v2.get(_clave_lugar(item1), [])
+        candidato = next((c for c in candidatos if id(c) not in usados_v2), None)
+        if candidato is not None:
+            usados_v2.add(id(candidato))
+            pares.append((item1, candidato, True))
+        else:
+            sin_pareja_v1.append(item1)
+    ids_resto_v1 = {id(it) for it in resto_v1}
+    solo_v1 = [it for it in solo_v1 if id(it) not in ids_resto_v1] + sin_pareja_v1
+
     for item in resto_v2:
         if id(item) not in usados_v2:
             solo_v2.append(item)
@@ -1039,7 +1069,47 @@ def marcar_reubicados_mismo_texto(fallas):
                     f['reubicado_mismo_texto'] = True
                     f['degradado_por_visual'] = True
                 break
+
+    # Datos que cambian en vivo (cotizaciones, porcentajes): mismo tipo de
+    # elemento, en el mismo lugar del bloque, y lo único distinto es el
+    # número. Caso real (v753, TN Homepage desktop): la barra de cotizaciones
+    # del header pasó de «$2145.0» a «$2151.5» entre una captura y la otra
+    # y cada precio salía GRAVE como «falta» + «aparece».
+    def forma(sel):
+        return _NTH_CHILD_RE.sub('', sel or '')
+
+    def clase_base(f):
+        return ((f.get('clase') or '').split() or [''])[0]
+
+    ausentes = [f for f in fallas if f['tipo'] == 'AUSENTE V2' and not f.get('degradado_por_visual')
+                and _DATO_NUMERICO_RE.match(f.get('texto_propio') or '')]
+    nuevos = [f for f in fallas if f['tipo'] == 'NUEVO EN V2' and not f.get('degradado_por_visual')
+              and _DATO_NUMERICO_RE.match(f.get('texto_propio') or '')]
+    for a in ausentes:
+        for n in nuevos:
+            if id(n) in usados:
+                continue
+            if (n.get('tag') == a.get('tag') and clase_base(n) == clase_base(a)
+                    and forma(n.get('selector')) == forma(a.get('selector'))):
+                usados.add(id(n))
+                for f in (a, n):
+                    f['dato_en_vivo'] = True
+                    f['degradado_por_visual'] = True
+                break
+    # Un dato numérico suelto (sin pareja) en el mismo lugar que otros que
+    # ya se confirmaron como datos en vivo es parte del mismo widget (ej. una
+    # variación «+ 0,3%» que antes era «= 0,0%» en otra posición).
+    formas_vivas = {(f.get('tag'), forma(f.get('selector'))) for f in fallas if f.get('dato_en_vivo')}
+    for f in ausentes + nuevos:
+        if not f.get('dato_en_vivo') and (f.get('tag'), forma(f.get('selector'))) in formas_vivas:
+            f['dato_en_vivo'] = True
+            f['degradado_por_visual'] = True
     return fallas
+
+
+_NTH_CHILD_RE = re.compile(r':nth-child\(\d+\)')
+# Solo números con símbolos de moneda/porcentaje/variación, al menos un dígito.
+_DATO_NUMERICO_RE = re.compile(r'^(?=.*\d)[\s$€%+\-=.,\d]+$')
 
 
 def detectar_actualizaciones_contenido(fallas, cascadas):

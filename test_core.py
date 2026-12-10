@@ -1118,6 +1118,37 @@ def test_mismo_texto_falta_y_aparece_es_informativo():
     print("OK: el mismo texto que falta y aparece es informativo, uno que solo falta sigue GRAVE")
 
 
+def test_elemento_sin_identidad_en_el_mismo_lugar_se_empareja():
+    """v753 (TN Homepage mobile): <h3> sin clase ni texto propio cuyo
+    selector cambió por un contenedor agregado arriba, pero está en el mismo
+    lugar, con el mismo tamaño y el mismo texto adentro. No es una falla."""
+    v1 = [item('h3', 'div:nth-child(6) > article > h3', 756, 29572, 120, 24, texto_subtree='Eduardo Lazzari')]
+    v2 = [item('h3', 'div:nth-child(7) > article > h3', 756, 29572, 120, 24, texto_subtree='Eduardo Lazzari')]
+    fallas = core.comparar_estructura_dom(v1, v2, umbral_pixeles=3, comparar_estilos=True)
+    assert fallas == [], f"No debería haber fallas: {fallas}"
+    print("OK: elemento sin identidad en el mismo lugar con el mismo texto se empareja")
+
+
+def test_cotizaciones_que_cambian_son_dato_en_vivo():
+    """v753 (TN Homepage desktop): la barra de cotizaciones cambió de valor
+    entre capturas. Cada precio no puede salir GRAVE."""
+    base = {'coords_v2': {}, 'coords_v1': {}, 'order_index': 1}
+    fallas = [
+        dict(base, selector='div:nth-child(4) > a:nth-child(5) > span', tipo='AUSENTE V2', tag='span',
+             clase='value', texto_propio='$2145.0'),
+        dict(base, selector='div:nth-child(5) > a:nth-child(5) > span', tipo='NUEVO EN V2', tag='span',
+             clase='value', texto_propio='$2151.5'),
+        dict(base, selector='div:nth-child(5) > a:nth-child(6) > span', tipo='NUEVO EN V2', tag='span',
+             clase='value', texto_propio='Dólar blue'),
+    ]
+    core.marcar_reubicados_mismo_texto(fallas)
+    cons = {c['selector']: c['gravedad'] for c in core.consolidar_fallas(fallas)}
+    assert cons['div:nth-child(4) > a:nth-child(5) > span'] == 'informativo', cons
+    assert cons['div:nth-child(5) > a:nth-child(5) > span'] == 'informativo', cons
+    assert cons['div:nth-child(5) > a:nth-child(6) > span'] == 'grave', cons
+    print("OK: cotizaciones que cambian de valor son informativas, un texto nuevo sigue GRAVE")
+
+
 if __name__ == '__main__':
     tests = [v for k, v in list(globals().items()) if k.startswith('test_')]
     fallidos = 0
