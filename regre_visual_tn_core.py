@@ -626,6 +626,8 @@ def comparar_estructura_dom(data_v1, data_v2, umbral_pixeles=UMBRAL_PIXELES_TOLE
             styles2 = item2.get('styles', {}) or {}
             for key in STYLE_KEYS:
                 val1, val2 = styles1.get(key), styles2.get(key)
+                if _margen_sin_efecto(key, styles1, styles2, diff_x, diff_width, diff_y, diff_height, umbral_pixeles):
+                    continue
                 if estilos_difieren(key, val1, val2):
                     fallas.append(_falla(selector, f'DIFERENCIA ESTILO ({key.upper()})', 'N/A',
                                           val1, val2, coords_v2, coords_v1, order_index))
@@ -649,6 +651,25 @@ def comparar_estructura_dom(data_v1, data_v2, umbral_pixeles=UMBRAL_PIXELES_TOLE
         fallas.append(f)
 
     return fallas
+
+
+def _margen_sin_efecto(key, styles1, styles2, diff_x, diff_width, diff_y, diff_height, umbral):
+    """True si cambiaron los dos márgenes laterales en la misma medida
+    (contenedor centrado) y el elemento quedó en el mismo lugar y con el
+    mismo tamaño: en la página no se ve ningún cambio.
+    Caso real (v753, TN Juegos desktop y El Trece Buenos Chicos mobile):
+    un contenedor centrado pasaba de margen 308px a 0px a cada lado y salía
+    GRAVE aunque en la captura se veía idéntico. Un cambio de UN solo
+    margen (o de los dos en distinta medida) se sigue reportando."""
+    if key not in ('marginLeft', 'marginRight'):
+        return False
+    if diff_x > umbral or diff_width > umbral:
+        return False
+    l1, r1 = _parse_px(styles1.get('marginLeft')), _parse_px(styles1.get('marginRight'))
+    l2, r2 = _parse_px(styles2.get('marginLeft')), _parse_px(styles2.get('marginRight'))
+    if None in (l1, r1, l2, r2):
+        return False
+    return abs(l1 - r1) <= umbral and abs(l2 - r2) <= umbral
 
 
 def _datos_movido(item):
@@ -990,6 +1011,35 @@ def _titulares_movidos(corridos, cascadas, con_otra_falla=frozenset()):
                 vistos.add(clave)
                 out.append(c)
     return out
+
+
+def marcar_reubicados_mismo_texto(fallas):
+    """
+    Un AUSENTE y un NUEVO con el mismo tag, la misma clase y el mismo texto
+    propio son el mismo elemento, que el emparejamiento no logró cruzar
+    (ej. cambió un atributo data-* o la cantidad de repetidos en la página).
+    Caso real (v753, TN Homepage): firmantes de opinión/podcast («Eduardo
+    Lazzari», «Ariel Tarico») salían a la vez como «falta en VNP» y
+    «aparece solo en VNP», GRAVE, aunque en la captura se veían iguales.
+    Se marcan los dos como informativos (no se descartan: siguen listados).
+    Corre DESPUÉS de detectar_actualizaciones_contenido, que tiene prioridad
+    para agruparlos dentro de una actualización de contenido confirmada.
+    """
+    ausentes = [f for f in fallas if f['tipo'] == 'AUSENTE V2' and f.get('texto_propio')]
+    nuevos = [f for f in fallas if f['tipo'] == 'NUEVO EN V2' and f.get('texto_propio')]
+    usados = set()
+    for a in ausentes:
+        for n in nuevos:
+            if id(n) in usados:
+                continue
+            if (n.get('tag') == a.get('tag') and n.get('clase', '') == a.get('clase', '')
+                    and n.get('texto_propio') == a.get('texto_propio')):
+                usados.add(id(n))
+                for f in (a, n):
+                    f['reubicado_mismo_texto'] = True
+                    f['degradado_por_visual'] = True
+                break
+    return fallas
 
 
 def detectar_actualizaciones_contenido(fallas, cascadas):

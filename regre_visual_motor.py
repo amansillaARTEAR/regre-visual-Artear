@@ -161,6 +161,20 @@ JS_ELIMINAR_POPUPS = """
         }
     });
 
+    // Carteles flotantes que tapan la página (ej. «Iniciá sesión o
+    // registrate» en TN Juegos, v753): ventanas modales y elementos fijos
+    // por encima de todo, aunque su z-index venga de una clase y no del
+    // atributo style.
+    document.querySelectorAll('[role="dialog"], [aria-modal="true"]').forEach(function(el) {
+        el.style.display = 'none';
+    });
+    document.querySelectorAll('body *').forEach(function(el) {
+        var s = window.getComputedStyle(el);
+        if (s.position === 'fixed' && parseInt(s.zIndex) > 1000) {
+            el.style.display = 'none';
+        }
+    });
+
     document.body.style.overflowX = 'hidden';
     document.body.style.maxWidth = '100vw';
 """
@@ -602,6 +616,28 @@ def ejecutar_con_reintentos(url, modo, config, intentos_max=REINTENTOS_MAX):
 # ORQUESTACIÓN POR URL
 # =====================================================================
 
+def _guardar_debug(url_description, modo, config, data_v1, data_v2, data_v1b, png_v1, png_v2):
+    """Con REGRE_DEBUG_DIR definido, guarda los datos crudos de la captura
+    (DOM de V1, V2 y V1') y las imágenes, para poder reprocesar la
+    comparación sin volver a navegar el sitio."""
+    base = os.environ.get('REGRE_DEBUG_DIR')
+    if not base:
+        return
+    try:
+        import json
+        carpeta = os.path.join(base, modo)
+        os.makedirs(carpeta, exist_ok=True)
+        nombre = re.sub(r'[^A-Za-z0-9_-]+', '_', url_description)
+        with open(os.path.join(carpeta, nombre + '.json'), 'w', encoding='utf-8') as fh:
+            json.dump({'v1': data_v1, 'v2': data_v2, 'v1b': data_v1b}, fh, ensure_ascii=False)
+        for sufijo, png in (('v1', png_v1), ('v2', png_v2)):
+            if png:
+                with open(os.path.join(carpeta, f'{nombre}_{sufijo}.png'), 'wb') as fh:
+                    fh.write(png)
+    except Exception as e:
+        print(f"     (no se pudo guardar el debug: {e})")
+
+
 def procesar_url(url_description, base_url, version_number, modo, config,
                   umbral_pixeles, usar_confirmacion_visual, comparar_estilos,
                   usar_linea_base_ruido=True, confirmar_con=None):
@@ -653,6 +689,7 @@ def procesar_url(url_description, base_url, version_number, modo, config,
             'consolidado': [], 'cascadas': [], 'png_v1': png_v1, 'png_v2': png_v2,
         }
 
+    _guardar_debug(url_description, modo, config, data_v1, data_v2, data_v1b, png_v1, png_v2)
     fallas = core.comparar_estructura_dom(data_v1, data_v2, umbral_pixeles=umbral_pixeles,
                                            comparar_estilos=comparar_estilos)
     descartadas_ruido = 0
@@ -682,6 +719,7 @@ def procesar_url(url_description, base_url, version_number, modo, config,
             pass
 
     otras_fallas, cascadas, actualizaciones = core.detectar_actualizaciones_contenido(otras_fallas, cascadas)
+    otras_fallas = core.marcar_reubicados_mismo_texto(otras_fallas)
 
     consolidado = core.consolidar_fallas(otras_fallas)
 

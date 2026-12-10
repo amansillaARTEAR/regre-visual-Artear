@@ -1076,6 +1076,48 @@ def test_contenedor_del_bloque_que_crece_y_lo_de_abajo_se_agrupan():
     print("OK: el crecimiento del bloque y lo que bajó por eso se agrupan, otra causa sigue aparte")
 
 
+def test_margenes_centrados_sin_efecto_no_son_graves():
+    """v753 (TN Juegos / El Trece Buenos Chicos): contenedor centrado que
+    pasa de margen 308px a 0px a cada lado, sin moverse ni cambiar de
+    tamaño. No se ve ningún cambio -> no se reporta."""
+    v1 = [item('div', 'main > div', 0, 0, 1000, 500, class_attr='wrap', texto='Juegos',
+                styles={'marginLeft': '308px', 'marginRight': '308px'})]
+    v2 = [item('div', 'main > div', 0, 0, 1000, 500, class_attr='wrap', texto='Juegos',
+                styles={'marginLeft': '0px', 'marginRight': '0px'})]
+    fallas = core.comparar_estructura_dom(v1, v2, umbral_pixeles=3, comparar_estilos=True)
+    assert not any('MARGIN' in f['tipo'] for f in fallas), f"No debería marcar márgenes: {fallas}"
+    print("OK: márgenes de un contenedor centrado que no se movió no se reportan")
+
+
+def test_margen_centrado_que_mueve_el_elemento_sigue_detectandose():
+    v1 = [item('div', 'main > div', 300, 0, 400, 500, class_attr='wrap', texto='Juegos',
+                styles={'marginLeft': '300px', 'marginRight': '300px'})]
+    v2 = [item('div', 'main > div', 0, 0, 1000, 500, class_attr='wrap', texto='Juegos',
+                styles={'marginLeft': '0px', 'marginRight': '0px'})]
+    fallas = core.comparar_estructura_dom(v1, v2, umbral_pixeles=3, comparar_estilos=True)
+    assert any('MARGINLEFT' in f['tipo'] for f in fallas), f"Debería marcar el margen: {fallas}"
+    print("OK: un cambio de márgenes que sí mueve el bloque se sigue reportando")
+
+
+def test_mismo_texto_falta_y_aparece_es_informativo():
+    """v753 (TN Homepage mobile): el firmante «Eduardo Lazzari» salía como
+    «falta» y «aparece» a la vez, GRAVE. Es el mismo elemento."""
+    fallas = [
+        {'selector': 'main > div:nth-child(6) > h3', 'tipo': 'AUSENTE V2', 'tag': 'h3', 'clase': 'author',
+         'texto_propio': 'Eduardo Lazzari', 'order_index': 1, 'coords_v2': {}, 'coords_v1': {}},
+        {'selector': 'main > div:nth-child(7) > h3', 'tipo': 'NUEVO EN V2', 'tag': 'h3', 'clase': 'author',
+         'texto_propio': 'Eduardo Lazzari', 'order_index': 1, 'coords_v2': {}, 'coords_v1': {}},
+        {'selector': 'main > div:nth-child(9) > h3', 'tipo': 'AUSENTE V2', 'tag': 'h3', 'clase': 'author',
+         'texto_propio': 'Otro firmante', 'order_index': 2, 'coords_v2': {}, 'coords_v1': {}},
+    ]
+    core.marcar_reubicados_mismo_texto(fallas)
+    cons = {c['selector']: c['gravedad'] for c in core.consolidar_fallas(fallas)}
+    assert cons['main > div:nth-child(6) > h3'] == 'informativo', cons
+    assert cons['main > div:nth-child(7) > h3'] == 'informativo', cons
+    assert cons['main > div:nth-child(9) > h3'] == 'grave', cons
+    print("OK: el mismo texto que falta y aparece es informativo, uno que solo falta sigue GRAVE")
+
+
 if __name__ == '__main__':
     tests = [v for k, v in list(globals().items()) if k.startswith('test_')]
     fallidos = 0

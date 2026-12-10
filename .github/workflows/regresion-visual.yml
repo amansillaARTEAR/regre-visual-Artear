@@ -51,6 +51,9 @@ env:
   # Sin esto, los print() de Python quedan bufferizados y no se ven en vivo
   # en el log de Actions hasta que el proceso termina (parecía "colgado").
   PYTHONUNBUFFERED: "1"
+  # Rama de prueba: guarda los datos crudos de cada captura para poder
+  # reprocesar la comparación sin volver a navegar.
+  REGRE_DEBUG_DIR: "debug"
 
 permissions:
   contents: write
@@ -102,22 +105,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git checkout --orphan "$BRANCH-tmp"
           git rm -rf --cached . > /dev/null 2>&1 || true
-          git add -f "reportes/${{ inputs.producto }}/desktop"
+          git add -f "reportes/${{ inputs.producto }}/desktop" debug || git add -f "reportes/${{ inputs.producto }}/desktop"
           git commit -m "Reporte ${{ inputs.producto }} desktop v${{ inputs.version }} - $(date -u +%Y-%m-%dT%H:%M:%SZ)"
           git push origin "HEAD:$BRANCH" --force
-      - name: Notificar a Slack
-        if: always()
-        env:
-          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
-          SLACK_CHANNEL_ID: ${{ secrets.SLACK_CHANNEL_ID }}
-        run: |
-          python scripts/enviar_slack.py \
-            --report-dir "reportes/${{ inputs.producto }}/desktop" \
-            --producto "${{ inputs.producto }}" \
-            --modo desktop \
-            --ambiente "${{ inputs.ambiente || 'prod' }}" \
-            --version "${{ inputs.version }}" \
-            --urls "${{ inputs.urls }}"
 
   regresion-mobile:
     needs: tests-offline
@@ -153,19 +143,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git checkout --orphan "$BRANCH-tmp"
           git rm -rf --cached . > /dev/null 2>&1 || true
-          git add -f "reportes/${{ inputs.producto }}/mobile"
+          git add -f "reportes/${{ inputs.producto }}/mobile" debug || git add -f "reportes/${{ inputs.producto }}/mobile"
           git commit -m "Reporte ${{ inputs.producto }} mobile v${{ inputs.version }} - $(date -u +%Y-%m-%dT%H:%M:%SZ)"
           git push origin "HEAD:$BRANCH" --force
-      - name: Notificar a Slack
-        if: always()
-        env:
-          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
-          SLACK_CHANNEL_ID: ${{ secrets.SLACK_CHANNEL_ID }}
-        run: |
-          python scripts/enviar_slack.py \
-            --report-dir "reportes/${{ inputs.producto }}/mobile" \
-            --producto "${{ inputs.producto }}" \
-            --modo mobile \
-            --ambiente "${{ inputs.ambiente || 'prod' }}" \
-            --version "${{ inputs.version }}" \
-            --urls "${{ inputs.urls }}"
