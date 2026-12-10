@@ -514,35 +514,9 @@ JS_POSICION_COMPONENTE = """
             s.display !== 'none' && s.visibility !== 'hidden' && enPantalla];
 """
 
-# Las columnas del megamenu tienen su propio scroll y los ultimos links
-# quedan escondidos. Se les saca el limite de alto para que se vea todo
-# junto (sin tener que scrollear) y se pueda comparar completo.
-JS_EXPANDIR_COMPONENTE = """
-    var raiz = document.querySelector(arguments[0]);
-    if (!raiz) return 0;
-    // En mobile el que scrollea es el menu entero (la raiz), en desktop
-    // cada columna: se revisan los dos casos.
-    [raiz].concat(Array.prototype.slice.call(raiz.querySelectorAll('*'))).forEach(function(el) {
-        var s = window.getComputedStyle(el);
-        if (/auto|scroll/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 2) {
-            el.style.maxHeight = 'none';
-            el.style.height = 'auto';
-            el.style.bottom = 'auto';
-            el.style.overflowY = 'visible';
-            for (var p = el.parentElement; p && p !== raiz.parentElement; p = p.parentElement) {
-                p.style.maxHeight = 'none';
-                p.style.height = 'auto';
-            }
-        }
-    });
-    var r = raiz.getBoundingClientRect();
-    return Math.ceil(window.pageYOffset + r.top + r.height);
-"""
-
-
 def abrir_componente(driver, accion, espera_max=6):
-    """Abre el componente (ej. el megamenu), espera a que termine de
-    abrirse y lo expande. Devuelve el alto que necesita la captura."""
+    """Abre el componente (ej. el megamenu) y espera a que termine de
+    abrirse. Se captura tal cual lo ve el usuario (con su scroll)."""
     estado = driver.execute_script(JS_ABRIR_COMPONENTE, accion['abrir'])
     if estado != 'ok':
         raise RuntimeError(f"no se encontro el boton para abrir el componente ({accion['abrir']})")
@@ -559,9 +533,41 @@ def abrir_componente(driver, accion, espera_max=6):
         anterior = pos
     else:
         raise RuntimeError(f"el componente no se abrio ({accion['raiz']})")
-    alto = driver.execute_script(JS_EXPANDIR_COMPONENTE, accion['raiz'])
     time.sleep(0.5)
-    return alto
+
+
+def capturar_pagina_completa(driver):
+    """Agranda la ventana al alto de toda la pagina para la captura completa.
+    Devuelve el tamaño original de la ventana."""
+    total_height = driver.execute_script(
+        "return Math.max(document.body.scrollHeight, document.body.offsetHeight, "
+        "document.documentElement.clientHeight, document.documentElement.scrollHeight, "
+        "document.documentElement.offsetHeight);"
+    )
+    original_size = driver.get_window_size()
+    driver.set_window_size(original_size['width'], total_height)
+    time.sleep(1)
+    # Chrome headless descuenta del alto pedido el "marco" del navegador (~150px):
+    # la ventana pedida es de total_height pero el area visible (window.innerHeight)
+    # queda mas corta, y la captura full-page sale cortada abajo (ej: se perdian los
+    # ultimos links del footer de Ciudad Magazine). Se compensa hasta que el alto
+    # visible alcance al de la pagina.
+    alto_ventana = total_height
+    for _ in range(4):
+        visible, pagina = driver.execute_script(
+            "return [window.innerHeight, document.documentElement.scrollHeight];")
+        # Ojo: NO usar body.scrollHeight aca; en algunos sitios (Ciudad, El Doce) vale
+        # innerHeight + ~200px (un elemento desborda el body) y el bucle nunca converge.
+        if visible >= pagina:
+            break
+        alto_ventana += int(pagina - visible) + 4
+        driver.set_window_size(original_size['width'], alto_ventana)
+        time.sleep(0.5)
+    else:
+        print(f"     ⚠️ La ventana no alcanzo el alto de la pagina ({visible}px de {pagina}px): "
+              f"la captura puede salir cortada abajo.")
+    esperar_fuentes(driver)  # el resize puede revelar contenido lazy-loaded con su propia fuente
+    return original_size
 
 
 def obtener_estructura_dom(driver, incluir_texto=True, espera_scroll=2, accion=None):
@@ -580,41 +586,16 @@ def obtener_estructura_dom(driver, incluir_texto=True, espera_scroll=2, accion=N
         limpiar_entorno(driver)
         if accion:
             # Solo interesa el componente: no hace falta recorrer la pagina.
+            # Se captura la pantalla tal cual queda con el componente abierto
+            # (sin agrandar la ventana, que cambiaria el alto del menu). Los
+            # links que quedan abajo del scroll igual se comparan, porque se
+            # miden aunque no entren en pantalla.
             time.sleep(espera_scroll)
-            total_height = abrir_componente(driver, accion)
+            abrir_componente(driver, accion)
+            original_size = driver.get_window_size()
         else:
             forzar_carga_contenido(driver, espera_scroll=espera_scroll)
-            total_height = driver.execute_script(
-                "return Math.max(document.body.scrollHeight, document.body.offsetHeight, "
-                "document.documentElement.clientHeight, document.documentElement.scrollHeight, "
-                "document.documentElement.offsetHeight);"
-            )
-        original_size = driver.get_window_size()
-        driver.set_window_size(original_size['width'], total_height)
-        time.sleep(1)
-        # Chrome headless descuenta del alto pedido el "marco" del navegador (~150px):
-        # la ventana pedida es de total_height pero el area visible (window.innerHeight)
-        # queda mas corta, y la captura full-page sale cortada abajo (ej: se perdian los
-        # ultimos links del footer de Ciudad Magazine). Se compensa hasta que el alto
-        # visible alcance al de la pagina.
-        alto_ventana = total_height
-        for _ in range(4):
-            visible, pagina = driver.execute_script(
-                "return [window.innerHeight, document.documentElement.scrollHeight];")
-            if accion:
-                pagina = total_height  # la captura llega hasta el final del componente
-            # Ojo: NO usar body.scrollHeight aca; en algunos sitios (Ciudad, El Doce) vale
-            # innerHeight + ~200px (un elemento desborda el body) y el bucle nunca converge.
-            if visible >= pagina:
-                break
-            alto_ventana += int(pagina - visible) + 4
-            driver.set_window_size(original_size['width'], alto_ventana)
-            time.sleep(0.5)
-        else:
-            print(f"     ⚠️ La ventana no alcanzo el alto de la pagina ({visible}px de {pagina}px): "
-                  f"la captura puede salir cortada abajo.")
-        esperar_fuentes(driver)  # el resize puede revelar contenido lazy-loaded con su propia fuente
-        if not accion:
+            original_size = capturar_pagina_completa(driver)
             ULTIMA_CAPTURA_INCOMPLETA['valor'] = not esperar_grafico_cotizaciones(driver)
 
         js = JS_EXTRACCION.replace('INCLUIR_TEXTO', 'true' if incluir_texto else 'false')
