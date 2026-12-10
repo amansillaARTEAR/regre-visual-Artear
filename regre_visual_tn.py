@@ -97,8 +97,8 @@ URLS_POR_AMBIENTE = {
 
 
 # Componentes que se abren con un clic. Una URL que termina en #megamenu
-# abre el menu, espera a que termine la animacion y compara solo el menu
-# (con todas sus columnas desplegadas, sin el scroll interno).
+# abre el menu, espera a que termine la animacion y compara solo el menu,
+# tal cual lo ve el usuario (con el scroll de cada columna).
 ACCIONES = {
     "megamenu": {
         "abrir": ".header__burger-menu-container",
