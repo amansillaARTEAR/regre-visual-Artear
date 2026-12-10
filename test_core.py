@@ -1149,6 +1149,15 @@ def test_cotizaciones_que_cambian_son_dato_en_vivo():
     print("OK: cotizaciones que cambian de valor son informativas, un texto nuevo sigue GRAVE")
 
 
+def test_url_con_version_respeta_el_fragmento():
+    assert core.armar_url_version('https://tn.com.ar/', 753) == 'https://tn.com.ar/?d=753'
+    assert core.armar_url_version('https://tn.com.ar/?outputType=amp', 753) == 'https://tn.com.ar/?outputType=amp&d=753'
+    assert core.armar_url_version('https://tn.com.ar/#megamenu', 753) == 'https://tn.com.ar/?d=753#megamenu'
+    acciones = {'megamenu': {'abrir': '.burger'}}
+    assert core.accion_de_url('https://tn.com.ar/?d=753#megamenu', acciones) == {'abrir': '.burger'}
+    assert core.accion_de_url('https://tn.com.ar/', acciones) is None
+    print("OK: la URL del megamenu arma bien V1 y V2")
+
 if __name__ == '__main__':
     tests = [v for k, v in list(globals().items()) if k.startswith('test_')]
     fallidos = 0

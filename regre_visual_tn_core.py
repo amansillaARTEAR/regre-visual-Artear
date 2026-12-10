@@ -97,6 +97,22 @@ _SPINNER_TOKEN_RE = re.compile(
 TAMANIO_MAX_SPINNER = 150  # px
 
 
+def armar_url_version(base_url, version_number):
+    """Agrega ?d=VERSION a la URL respetando el #fragmento, que tiene que
+    quedar al final (ej. https://tn.com.ar/#megamenu -> https://tn.com.ar/?d=753#megamenu)."""
+    url, sep, fragmento = base_url.partition('#')
+    url = f"{url}&d={version_number}" if '?' in url else f"{url}?d={version_number}"
+    return url + sep + fragmento
+
+
+def accion_de_url(url, acciones):
+    """Devuelve la accion configurada para la URL segun su #fragmento
+    (ej. #megamenu), o None si es una URL comun."""
+    if not acciones or '#' not in url:
+        return None
+    return acciones.get(url.split('#', 1)[1])
+
+
 def elemento_es_spinner(item):
     """True si el elemento es un indicador de carga: por nombre de clase/id
     (ver _SPINNER_TOKEN_RE) o porque tiene una animación CSS infinita

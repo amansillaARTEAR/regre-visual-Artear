@@ -13,6 +13,7 @@ Uso:
     python regre_visual_tn.py --modo desktop 719 --ambiente dev
     python regre_visual_tn.py --modo mobile 719 --ambiente sbx
     python regre_visual_tn.py --modo desktop 719 --urls Homepage,Listado,Juegos
+    python regre_visual_tn.py --modo desktop 719 --urls Megamenu
     python regre_visual_tn.py --modo desktop 719 --tolerancia 4 --sin-confirmacion-visual
 """
 
@@ -25,6 +26,7 @@ OUTPUT_DIR_BASE = os.path.join('reportes', 'tn')
 
 BASE_URLS_MAP = {
     "https://tn.com.ar/": "Homepage",
+    "https://tn.com.ar/#megamenu": "Megamenu",
     "https://tn.com.ar/ultimas-noticias/": "Listado",
     "https://tn.com.ar/videos/": "Videos",
     "https://tn.com.ar/envivo/24hs/": "Vivo",
@@ -54,6 +56,7 @@ BASE_URLS_MAP = {
 URLS_POR_AMBIENTE = {
     "dev": {
         "https://artear-tn-dev.cdn.arcpublishing.com/": "Homepage",
+        "https://artear-tn-dev.cdn.arcpublishing.com/#megamenu": "Megamenu",
         "https://artear-tn-dev.cdn.arcpublishing.com/ultimas-noticias/": "Listado",
         "https://artear-tn-dev.cdn.arcpublishing.com/videos/": "Videos",
         "https://artear-tn-dev.cdn.arcpublishing.com/envivo/24hs/": "Vivo",
@@ -73,6 +76,7 @@ URLS_POR_AMBIENTE = {
     "sbx": {
         "https://artear-tn-sandbox.cdn.arcpublishing.com/homepage-dynamic-4141/": "Portada",
         "https://artear-tn-sandbox.cdn.arcpublishing.com/": "Homepage",
+        "https://artear-tn-sandbox.cdn.arcpublishing.com/#megamenu": "Megamenu",
         "https://artear-tn-sandbox.cdn.arcpublishing.com/ultimas-noticias/": "Listado",
         "https://artear-tn-sandbox.cdn.arcpublishing.com/videos/": "Videos",
         "https://artear-tn-sandbox.cdn.arcpublishing.com/envivo/24hs/": "Vivo",
@@ -92,6 +96,17 @@ URLS_POR_AMBIENTE = {
 }
 
 
+# Componentes que se abren con un clic. Una URL que termina en #megamenu
+# abre el menu, espera a que termine la animacion y compara solo el menu
+# (con todas sus columnas desplegadas, sin el scroll interno).
+ACCIONES = {
+    "megamenu": {
+        "abrir": ".header__burger-menu-container",
+        "raiz": ".side-menu",
+    },
+}
+
+
 if __name__ == "__main__":
     motor.main(BASE_URLS_MAP, producto_nombre=PRODUCTO, output_dir_base=OUTPUT_DIR_BASE,
-               urls_por_ambiente=URLS_POR_AMBIENTE)
+               urls_por_ambiente=URLS_POR_AMBIENTE, acciones=ACCIONES)

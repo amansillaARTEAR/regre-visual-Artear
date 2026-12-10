@@ -49,6 +49,7 @@ en test_core.py sin necesidad de Selenium/red).
 import os
 import io
 import re
+import json
 import sys
 import time
 import argparse
@@ -251,7 +252,11 @@ JS_EXTRACCION = """
     var selectorTags = INCLUIR_TEXTO ?
         'div, h1, h2, h3, h4, h5, h6, p, span, a, button, label, li, article' :
         'div, article';
-    var elements = document.querySelectorAll(selectorTags);
+    // Si se valida un componente puntual (ej. el megamenu), solo se
+    // extraen los elementos de adentro de ese componente.
+    var selectorRaiz = SELECTOR_RAIZ;
+    var raiz = selectorRaiz ? document.querySelector(selectorRaiz) : document;
+    var elements = raiz ? raiz.querySelectorAll(selectorTags) : [];
     var data = [];
     var orderIndex = 0;
 
@@ -478,8 +483,87 @@ def esperar_grafico_cotizaciones(driver, espera_max=ESPERA_MAX_GRAFICO):
     return False
 
 
-def obtener_estructura_dom(driver, incluir_texto=True, espera_scroll=2):
-    """Devuelve (data, png) para la URL actualmente cargada en el driver."""
+# =====================================================================
+# COMPONENTES QUE HAY QUE ABRIR (ej. megamenu)
+# =====================================================================
+# Una URL con #fragmento (ej. https://tn.com.ar/#megamenu) no valida la
+# pagina entera sino un componente que se abre con un clic. El script del
+# producto dice como abrirlo:
+#   'abrir': selector del boton que lo abre (ej. el boton del menu)
+#   'raiz':  selector del componente abierto (solo se compara lo de adentro)
+
+JS_ABRIR_COMPONENTE = """
+    var boton = document.querySelector(arguments[0]);
+    if (!boton) return 'sin_boton';
+    window.scrollTo(0, 0);
+    boton.click();
+    return 'ok';
+"""
+
+# Posicion del componente: sirve para esperar a que termine la animacion
+# de apertura (cuando deja de moverse).
+JS_POSICION_COMPONENTE = """
+    var raiz = document.querySelector(arguments[0]);
+    if (!raiz) return null;
+    var r = raiz.getBoundingClientRect();
+    var s = window.getComputedStyle(raiz);
+    // Visible y adentro de la pantalla (cerrado, el megamenu de TN queda
+    // escondido a la izquierda, fuera de la pantalla).
+    var enPantalla = r.right > 0 && r.left < window.innerWidth && r.bottom > 0;
+    return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height),
+            s.display !== 'none' && s.visibility !== 'hidden' && enPantalla];
+"""
+
+# Las columnas del megamenu tienen su propio scroll y los ultimos links
+# quedan escondidos. Se les saca el limite de alto para que se vea todo
+# junto (sin tener que scrollear) y se pueda comparar completo.
+JS_EXPANDIR_COMPONENTE = """
+    var raiz = document.querySelector(arguments[0]);
+    if (!raiz) return 0;
+    raiz.querySelectorAll('*').forEach(function(el) {
+        var s = window.getComputedStyle(el);
+        if (/auto|scroll/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 2) {
+            el.style.maxHeight = 'none';
+            el.style.height = 'auto';
+            el.style.overflowY = 'visible';
+            for (var p = el.parentElement; p && p !== raiz.parentElement; p = p.parentElement) {
+                p.style.maxHeight = 'none';
+                p.style.height = 'auto';
+            }
+        }
+    });
+    var r = raiz.getBoundingClientRect();
+    return Math.ceil(window.pageYOffset + r.top + r.height);
+"""
+
+
+def abrir_componente(driver, accion, espera_max=6):
+    """Abre el componente (ej. el megamenu), espera a que termine de
+    abrirse y lo expande. Devuelve el alto que necesita la captura."""
+    estado = driver.execute_script(JS_ABRIR_COMPONENTE, accion['abrir'])
+    if estado != 'ok':
+        raise RuntimeError(f"no se encontro el boton para abrir el componente ({accion['abrir']})")
+    anterior, quietos, fin = None, 0, time.time() + espera_max
+    while time.time() < fin:
+        time.sleep(0.25)
+        pos = driver.execute_script(JS_POSICION_COMPONENTE, accion['raiz'])
+        if pos and pos[4] and pos[2] > 0 and pos[3] > 0 and pos == anterior:
+            quietos += 1
+            if quietos >= 3:
+                break
+        else:
+            quietos = 0
+        anterior = pos
+    else:
+        raise RuntimeError(f"el componente no se abrio ({accion['raiz']})")
+    alto = driver.execute_script(JS_EXPANDIR_COMPONENTE, accion['raiz'])
+    time.sleep(0.5)
+    return alto
+
+
+def obtener_estructura_dom(driver, incluir_texto=True, espera_scroll=2, accion=None):
+    """Devuelve (data, png) para la URL actualmente cargada en el driver.
+    Con accion (ej. megamenu): abre ese componente y compara solo lo de adentro."""
     from selenium.webdriver.support.ui import WebDriverWait
 
     data, png = [], None
@@ -491,13 +575,17 @@ def obtener_estructura_dom(driver, incluir_texto=True, espera_scroll=2):
         limpiar_entorno(driver)
         time.sleep(1)
         limpiar_entorno(driver)
-        forzar_carga_contenido(driver, espera_scroll=espera_scroll)
-
-        total_height = driver.execute_script(
-            "return Math.max(document.body.scrollHeight, document.body.offsetHeight, "
-            "document.documentElement.clientHeight, document.documentElement.scrollHeight, "
-            "document.documentElement.offsetHeight);"
-        )
+        if accion:
+            # Solo interesa el componente: no hace falta recorrer la pagina.
+            time.sleep(espera_scroll)
+            total_height = abrir_componente(driver, accion)
+        else:
+            forzar_carga_contenido(driver, espera_scroll=espera_scroll)
+            total_height = driver.execute_script(
+                "return Math.max(document.body.scrollHeight, document.body.offsetHeight, "
+                "document.documentElement.clientHeight, document.documentElement.scrollHeight, "
+                "document.documentElement.offsetHeight);"
+            )
         original_size = driver.get_window_size()
         driver.set_window_size(original_size['width'], total_height)
         time.sleep(1)
@@ -510,6 +598,8 @@ def obtener_estructura_dom(driver, incluir_texto=True, espera_scroll=2):
         for _ in range(4):
             visible, pagina = driver.execute_script(
                 "return [window.innerHeight, document.documentElement.scrollHeight];")
+            if accion:
+                pagina = total_height  # la captura llega hasta el final del componente
             # Ojo: NO usar body.scrollHeight aca; en algunos sitios (Ciudad, El Doce) vale
             # innerHeight + ~200px (un elemento desborda el body) y el bucle nunca converge.
             if visible >= pagina:
@@ -521,9 +611,11 @@ def obtener_estructura_dom(driver, incluir_texto=True, espera_scroll=2):
             print(f"     ⚠️ La ventana no alcanzo el alto de la pagina ({visible}px de {pagina}px): "
                   f"la captura puede salir cortada abajo.")
         esperar_fuentes(driver)  # el resize puede revelar contenido lazy-loaded con su propia fuente
-        ULTIMA_CAPTURA_INCOMPLETA['valor'] = not esperar_grafico_cotizaciones(driver)
+        if not accion:
+            ULTIMA_CAPTURA_INCOMPLETA['valor'] = not esperar_grafico_cotizaciones(driver)
 
         js = JS_EXTRACCION.replace('INCLUIR_TEXTO', 'true' if incluir_texto else 'false')
+        js = js.replace('SELECTOR_RAIZ', json.dumps(accion['raiz']) if accion else 'null')
         result = driver.execute_script(js)
         data = result.get('elements', [])
 
@@ -537,7 +629,7 @@ def obtener_estructura_dom(driver, incluir_texto=True, espera_scroll=2):
     return data, png
 
 
-def ejecutar_selenium_para_estructura(url, modo, config):
+def ejecutar_selenium_para_estructura(url, modo, config, accion=None):
     from selenium import webdriver
     from selenium.webdriver.chrome.service import Service
     from webdriver_manager.chrome import ChromeDriverManager
@@ -605,7 +697,7 @@ def ejecutar_selenium_para_estructura(url, modo, config):
         # el estilo comparara igual, es que ese <a> nunca se extraía en
         # desktop, así que ni pasaba por emparejamiento ni por comparación
         # de estilos. Ahora ambos modos extraen los mismos tags.
-        data, png = obtener_estructura_dom(driver, incluir_texto=True)
+        data, png = obtener_estructura_dom(driver, incluir_texto=True, accion=accion)
 
     except Exception as e:
         print(f"❌ Error al inicializar/ejecutar Selenium en {url}: {e}")
@@ -617,13 +709,13 @@ def ejecutar_selenium_para_estructura(url, modo, config):
     return data, png
 
 
-def ejecutar_con_reintentos(url, modo, config, intentos_max=REINTENTOS_MAX):
+def ejecutar_con_reintentos(url, modo, config, intentos_max=REINTENTOS_MAX, accion=None):
     """Antes: un timeout de red puntual marcaba FATAL ERROR sin reintentar,
     perdiendo la corrida completa de esa URL. Ahora reintenta antes de
     darse por vencido."""
     ultimo_data, ultimo_png = [], None
     for intento in range(1, intentos_max + 1):
-        data, png = ejecutar_selenium_para_estructura(url, modo, config)
+        data, png = ejecutar_selenium_para_estructura(url, modo, config, accion=accion)
         es_fatal = any(isinstance(d, dict) and d.get('selector') == 'FATAL ERROR' for d in data)
         if not es_fatal:
             return data, png
@@ -640,17 +732,17 @@ def ejecutar_con_reintentos(url, modo, config, intentos_max=REINTENTOS_MAX):
 
 def procesar_url(url_description, base_url, version_number, modo, config,
                   umbral_pixeles, usar_confirmacion_visual, comparar_estilos,
-                  usar_linea_base_ruido=True, confirmar_con=None):
+                  usar_linea_base_ruido=True, confirmar_con=None, accion=None):
     url1 = base_url
-    url2 = f"{base_url}&d={version_number}" if '?' in base_url else f"{base_url}?d={version_number}"
+    url2 = core.armar_url_version(base_url, version_number)
 
     def capturar(url):
         """Captura la URL. Si el gráfico de cotizaciones quedó sin cargar,
         reintenta una vez. Devuelve (data, png, incompleta)."""
-        data, png = ejecutar_con_reintentos(url, modo, config)
+        data, png = ejecutar_con_reintentos(url, modo, config, accion=accion)
         if ULTIMA_CAPTURA_INCOMPLETA['valor']:
             print("     ↻ Reintentando la captura porque un componente no terminó de cargar...")
-            data, png = ejecutar_con_reintentos(url, modo, config)
+            data, png = ejecutar_con_reintentos(url, modo, config, accion=accion)
         return data, png, ULTIMA_CAPTURA_INCOMPLETA['valor']
 
     print(f"  [V1] Obteniendo datos estructurales...")
@@ -1418,7 +1510,7 @@ def _tiene_graves(r):
 
 
 def main(base_urls_map, producto_nombre="Sitio", output_dir_base=os.path.join('reportes', 'sitio'),
-         urls_por_ambiente=None):
+         urls_por_ambiente=None, acciones=None):
     """Punto de entrada genérico. Cada script de producto (regre_visual_tn.py,
     regre_visual_eltrece.py, regre_visual_eldoce.py, regre_visual_ciudad.py)
     llama a esta función pasando su propio BASE_URLS_MAP, nombre de producto
@@ -1511,13 +1603,14 @@ def main(base_urls_map, producto_nombre="Sitio", output_dir_base=os.path.join('r
         print(f"\n[{idx}/{len(urls_map)}] {descripcion}")
         r = procesar_url(descripcion, base_url, args.version, args.modo, config,
                           args.tolerancia, not args.sin_confirmacion_visual, not args.sin_estilos,
-                          not args.sin_linea_base_ruido)
+                          not args.sin_linea_base_ruido, accion=core.accion_de_url(base_url, acciones))
         if args.reintentar_fallas and not r['fatal'] and _tiene_graves(r):
             print(f"  ↻ Fallas graves: reintentando en {args.espera_reintento}s para descartar desfase de cache...")
             time.sleep(args.espera_reintento)
             r = procesar_url(descripcion, base_url, args.version, args.modo, config,
                               args.tolerancia, not args.sin_confirmacion_visual, not args.sin_estilos,
-                              not args.sin_linea_base_ruido, confirmar_con=r['claves_fallas'])
+                              not args.sin_linea_base_ruido, confirmar_con=r['claves_fallas'],
+                              accion=core.accion_de_url(base_url, acciones))
         r['description'] = descripcion
         r['url_id'] = url_id
         r['time_elapsed'] = format_time(time.time() - start_url)
