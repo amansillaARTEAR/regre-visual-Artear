@@ -520,11 +520,14 @@ JS_POSICION_COMPONENTE = """
 JS_EXPANDIR_COMPONENTE = """
     var raiz = document.querySelector(arguments[0]);
     if (!raiz) return 0;
-    raiz.querySelectorAll('*').forEach(function(el) {
+    // En mobile el que scrollea es el menu entero (la raiz), en desktop
+    // cada columna: se revisan los dos casos.
+    [raiz].concat(Array.prototype.slice.call(raiz.querySelectorAll('*'))).forEach(function(el) {
         var s = window.getComputedStyle(el);
         if (/auto|scroll/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 2) {
             el.style.maxHeight = 'none';
             el.style.height = 'auto';
+            el.style.bottom = 'auto';
             el.style.overflowY = 'visible';
             for (var p = el.parentElement; p && p !== raiz.parentElement; p = p.parentElement) {
                 p.style.maxHeight = 'none';
